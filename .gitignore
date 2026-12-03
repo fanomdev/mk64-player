@@ -1,0 +1,34 @@
+# OS junk
+.DS_Store
+Thumbs.db
+
+# User-provided ROM (must be legally obtained by the player; not published here)
+/rom/
+
+# Android build caches / logs / SDL tarball
+/android/project/.gradle/
+/android/project/build/
+/android/project/app/build/
+/android/project/app/.cxx/
+/android/project/app/src/main/jniLibs/
+/android/project/local.properties
+/android/gradle_build.log
+/android/SDL3.tar.gz
+
+# Test / scratch artifacts
+/bin/android_shots/
+/bin/audiorun/
+/bin/auto/
+/bin/auto2/
+/bin/keys/
+/bin/keys2/
+/bin/steer/
+/bin/ui/
+/bin/*.log
+/bin/*_sheet.png
+/bin/selftest.bmp
+/bin/selftest.png
+/bin/selftest2.bmp
+/bin/selftest2.png
+
+/core2/p.zip
