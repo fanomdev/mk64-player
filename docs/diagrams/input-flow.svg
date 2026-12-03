@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 380" width="860" height="380" font-family="Segoe UI, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8b93a7"/>
+    </marker>
+  </defs>
+
+  <rect width="860" height="380" rx="14" fill="#12141c"/>
+  <text x="430" y="36" fill="#faf8f2" font-size="20" font-weight="700" text-anchor="middle">Input flow</text>
+
+  <!-- sources -->
+  <text x="120" y="76" fill="#ffc83c" font-size="13" font-weight="700" text-anchor="middle" letter-spacing="1">SOURCES</text>
+  <rect x="30" y="90" width="180" height="52" rx="9" fill="#1d2231" stroke="#3a4158"/>
+  <text x="120" y="122" fill="#faf8f2" font-size="14" text-anchor="middle">Touch overlay</text>
+  <rect x="30" y="158" width="180" height="52" rx="9" fill="#1d2231" stroke="#3a4158"/>
+  <text x="120" y="190" fill="#faf8f2" font-size="14" text-anchor="middle">Keyboard / mouse</text>
+  <rect x="30" y="226" width="180" height="52" rx="9" fill="#1d2231" stroke="#3a4158"/>
+  <text x="120" y="258" fill="#faf8f2" font-size="14" text-anchor="middle">Gamepad</text>
+
+  <!-- mapping -->
+  <text x="430" y="76" fill="#ffc83c" font-size="13" font-weight="700" text-anchor="middle" letter-spacing="1">MAPPING</text>
+  <rect x="300" y="90" width="260" height="188" rx="10" fill="#242b40" stroke="#4a5372"/>
+  <text x="430" y="122" fill="#faf8f2" font-size="14" font-weight="600" text-anchor="middle">Input state</text>
+  <text x="430" y="150" fill="#8b93a7" font-size="13" text-anchor="middle">analogX / analogY  (steer)</text>
+  <text x="430" y="176" fill="#8b93a7" font-size="13" text-anchor="middle">cstickX / cstickY  (camera)</text>
+  <text x="430" y="202" fill="#8b93a7" font-size="13" text-anchor="middle">padMask  (A B Z R L Start)</text>
+  <text x="430" y="228" fill="#8b93a7" font-size="13" text-anchor="middle">remappable keys (PC)</text>
+  <text x="430" y="258" fill="#8b93a7" font-size="12" text-anchor="middle">one struct, read once per frame</text>
+
+  <!-- output -->
+  <text x="720" y="76" fill="#e2574a" font-size="13" font-weight="700" text-anchor="middle" letter-spacing="1">OUTPUT</text>
+  <rect x="620" y="90" width="210" height="52" rx="9" fill="#2a1e22" stroke="#6e3a38"/>
+  <text x="725" y="122" fill="#faf8f2" font-size="14" text-anchor="middle">retro_input_state()</text>
+  <rect x="620" y="158" width="210" height="52" rx="9" fill="#2a1e22" stroke="#6e3a38"/>
+  <text x="725" y="190" fill="#faf8f2" font-size="14" text-anchor="middle">N64 controller port</text>
+  <rect x="620" y="226" width="210" height="52" rx="9" fill="#2a1e22" stroke="#6e3a38"/>
+  <text x="725" y="258" fill="#faf8f2" font-size="14" text-anchor="middle">game code (MIPS)</text>
+
+  <line x1="210" y1="116" x2="296" y2="150" stroke="#8b93a7" stroke-width="2" marker-end="url(#arr)"/>
+  <line x1="210" y1="184" x2="296" y2="184" stroke="#8b93a7" stroke-width="2" marker-end="url(#arr)"/>
+  <line x1="210" y1="252" x2="296" y2="218" stroke="#8b93a7" stroke-width="2" marker-end="url(#arr)"/>
+  <line x1="560" y1="150" x2="616" y2="116" stroke="#8b93a7" stroke-width="2" marker-end="url(#arr)"/>
+  <line x1="560" y1="184" x2="616" y2="184" stroke="#8b93a7" stroke-width="2" marker-end="url(#arr)"/>
+  <line x1="725" y1="142" x2="725" y2="154" stroke="#8b93a7" stroke-width="2" marker-end="url(#arr)"/>
+  <line x1="725" y1="210" x2="725" y2="224" stroke="#8b93a7" stroke-width="2" marker-end="url(#arr)"/>
+
+  <text x="430" y="330" fill="#8b93a7" font-size="12" text-anchor="middle">Touch layout is a single struct: the same coordinates draw the overlay and hit-test the taps.</text>
+  <text x="430" y="354" fill="#8b93a7" font-size="12" text-anchor="middle">UI scale (Settings) resizes menus and touch controls for any phone screen.</text>
+</svg>

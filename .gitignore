@@ -4,6 +4,18 @@ Thumbs.db
 
 # User-provided ROM (must be legally obtained by the player; not published here)
 /rom/
+/bin/rom/
+/android/project/app/src/main/assets/rom/
+
+# Release assets are uploaded to GitHub Releases, never committed
+# (the APK embeds the ROM; the exe does not)
+/bin/mk64_player.apk
+
+# Build scratch
+/bin/*.o
+/bin/app.rc
+/bin/svgcheck/
+/bin/icon.bmp
 
 # Android build caches / logs / SDL tarball
 /android/project/.gradle/

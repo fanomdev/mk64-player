@@ -41,7 +41,7 @@ Start-Sleep -Seconds 2
 
 & $adb shell am force-stop org.mk64.player
 & $adb logcat -c
-& $adb shell am start -n org.mk64.player/org.mk64.player.SDLActivity
+& $adb shell am start -n org.mk64.player/org.libsdl.app.SDLActivity
 Start-Sleep -Seconds 10
 Shot 01_launcher
 

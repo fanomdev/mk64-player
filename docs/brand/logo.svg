@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e23c30"/>
+      <stop offset="1" stop-color="#921018"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffe282"/>
+      <stop offset="1" stop-color="#ffc83c"/>
+    </linearGradient>
+    <clipPath id="rounded">
+      <rect x="0" y="0" width="512" height="512" rx="107" ry="107"/>
+    </clipPath>
+    <pattern id="checker" width="62" height="62" patternUnits="userSpaceOnUse">
+      <rect width="62" height="62" fill="#16161a"/>
+      <rect width="31" height="31" fill="#faf8f2"/>
+      <rect x="31" y="31" width="31" height="31" fill="#faf8f2"/>
+    </pattern>
+  </defs>
+
+  <g clip-path="url(#rounded)">
+    <rect width="512" height="512" fill="url(#bg)"/>
+
+    <!-- checkered flag band -->
+    <g transform="rotate(-7 256 256)">
+      <rect x="-60" y="34" width="640" height="62" fill="url(#checker)"/>
+    </g>
+
+    <!-- badge -->
+    <circle cx="256" cy="204" r="128" fill="#16161a"/>
+    <circle cx="256" cy="204" r="116" fill="#faf8f2"/>
+
+    <!-- kart, front view -->
+    <g transform="translate(256 214) scale(0.78) translate(-256 -214)">
+      <!-- wheels -->
+      <rect x="70" y="196" width="46" height="84" rx="22" fill="#16161a"/>
+      <circle cx="93" cy="238" r="15" fill="#787c86"/>
+      <circle cx="93" cy="238" r="6" fill="#faf8f2"/>
+      <rect x="396" y="196" width="46" height="84" rx="22" fill="#16161a"/>
+      <circle cx="419" cy="238" r="15" fill="#787c86"/>
+      <circle cx="419" cy="238" r="6" fill="#faf8f2"/>
+
+      <!-- side pods -->
+      <rect x="104" y="206" width="24" height="56" rx="12" fill="#faf8f2"/>
+      <rect x="384" y="206" width="24" height="56" rx="12" fill="#faf8f2"/>
+
+      <!-- body -->
+      <rect x="124" y="186" width="264" height="90" rx="18" fill="#de342a"/>
+      <rect x="124" y="186" width="264" height="35" rx="14" fill="#f6604a"/>
+
+      <!-- gold bumper -->
+      <rect x="112" y="256" width="288" height="27" rx="13" fill="url(#gold)"/>
+
+      <!-- helmet -->
+      <circle cx="256" cy="132" r="37" fill="#faf8f2" stroke="#16161a" stroke-width="5"/>
+      <rect x="229" y="117" width="54" height="25" rx="12" fill="#16161a"/>
+      <rect x="229" y="122" width="54" height="11" rx="6" fill="#56a8e2"/>
+      <rect x="249" y="96" width="14" height="24" rx="7" fill="#e23c30"/>
+    </g>
+
+    <!-- wordmark -->
+    <text x="256" y="404" font-family="Arial Black, Arial, sans-serif" font-size="82"
+          font-weight="900" fill="#faf8f2" stroke="#16161a" stroke-width="7"
+          paint-order="stroke" text-anchor="middle">MK64</text>
+    <text x="256" y="466" font-family="Arial, sans-serif" font-size="30"
+          font-weight="700" letter-spacing="9" fill="url(#gold)"
+          stroke="#16161a" stroke-width="4" paint-order="stroke"
+          text-anchor="middle">PLAYER</text>
+  </g>
+</svg>

@@ -18,6 +18,9 @@ if (Test-Path "$root\android_core\x86_64\mupen64plus_next_gles3_libretro_android
 if (-not (Test-Path "$project\app\src\main\assets\rom\mk64.z64")) {
     Copy-Item -Force 'E:\mk64-port\mk64.us.z64' "$project\app\src\main\assets\rom\mk64.z64"
 }
+if (Test-Path "$root\assets\icon.bmp") {
+    Copy-Item -Force "$root\assets\icon.bmp" "$project\app\src\main\assets\icon.bmp"
+}
 
 Push-Location $project
 try {

@@ -3,6 +3,7 @@
 // on plain SDL3 renderers on Windows and Android.
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#include <SDL3/SDL_system.h>
 
 #include <algorithm>
 #include <cmath>
@@ -18,6 +19,10 @@
 
 #include "libretro.h"
 #include "stb_easy_font.h"
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -85,6 +90,7 @@ struct Settings {
     int volume = 80;          // 0..100
     bool showFps = false;
     int touchMode = 0;        // 0 auto, 1 on, 2 off
+    int uiScale = 0;          // 0 auto, otherwise 100..175 percent
     bool linearFilter = false;
     SDL_Scancode keys[ACT_COUNT] = {
         SDL_SCANCODE_SPACE, SDL_SCANCODE_LSHIFT, SDL_SCANCODE_E, SDL_SCANCODE_Q,
@@ -104,6 +110,8 @@ struct App {
     SDL_Renderer* ren = nullptr;
     SDL_Texture* white = nullptr;
     SDL_Texture* frame = nullptr;
+    SDL_Texture* logoTex = nullptr;
+    int vw = 1280;            // logical width; height is always 720
     int frameW = 0, frameH = 0;
     bool haveFrame = false;
     SDL_AudioStream* audio = nullptr;
@@ -214,6 +222,32 @@ static void fill_circle(SDL_Renderer* r, SDL_Texture* tex, float cx, float cy,
     SDL_RenderGeometry(r, tex, v.data(), (int)v.size(), idx.data(), (int)idx.size());
 }
 
+// Annulus for touch-control rings: a filled circle can't be hollowed out with blending.
+static void ring_circle(SDL_Renderer* r, SDL_Texture* tex, float cx, float cy,
+                        float rad, float thickness, SDL_Color c, int seg = 48) {
+    float inner = std::max(0.f, rad - thickness);
+    std::vector<SDL_Vertex> v;
+    v.reserve((size_t)(seg + 1) * 2);
+    for (int i = 0; i <= seg; i++) {
+        float t = (float)i * 6.2831853f / (float)seg;
+        float co = std::cos(t), si = std::sin(t);
+        SDL_Vertex a{}, b{};
+        a.position = {cx + co * rad, cy + si * rad};
+        b.position = {cx + co * inner, cy + si * inner};
+        a.color = b.color = {c.r / 255.f, c.g / 255.f, c.b / 255.f, c.a / 255.f};
+        a.tex_coord = b.tex_coord = {0.5f, 0.5f};
+        v.push_back(a); v.push_back(b);
+    }
+    std::vector<int> idx;
+    idx.reserve((size_t)seg * 6);
+    for (int i = 0; i < seg; i++) {
+        int k = i * 2;
+        idx.push_back(k); idx.push_back(k + 1); idx.push_back(k + 2);
+        idx.push_back(k + 1); idx.push_back(k + 3); idx.push_back(k + 2);
+    }
+    SDL_RenderGeometry(r, tex, v.data(), (int)v.size(), idx.data(), (int)idx.size());
+}
+
 static void draw_text(SDL_Renderer* r, SDL_Texture* tex, float x, float y,
                       float scale, SDL_Color col, const char* s) {
     static char buf[65536];
@@ -258,6 +292,7 @@ static void save_settings(App& a) {
     f << "volume=" << a.set.volume << "\n";
     f << "showfps=" << (a.set.showFps ? 1 : 0) << "\n";
     f << "touch=" << a.set.touchMode << "\n";
+    f << "uiscale=" << a.set.uiScale << "\n";
     f << "filter=" << (a.set.linearFilter ? 1 : 0) << "\n";
     for (int i = 0; i < ACT_COUNT; i++)
         f << "key" << i << "=" << (int)a.set.keys[i] << "\n";
@@ -277,6 +312,10 @@ static void load_settings(App& a) {
             else if (k == "volume") a.set.volume = std::clamp(std::stoi(v), 0, 100);
             else if (k == "showfps") a.set.showFps = std::stoi(v) != 0;
             else if (k == "touch") a.set.touchMode = std::clamp(std::stoi(v), 0, 2);
+            else if (k == "uiscale") {
+                int s = std::stoi(v);
+                a.set.uiScale = (s >= 100 && s <= 175) ? s : 0;
+            }
             else if (k == "filter") a.set.linearFilter = std::stoi(v) != 0;
             else if (k.rfind("key", 0) == 0) {
                 int i = std::stoi(k.substr(3));
@@ -293,6 +332,33 @@ static void apply_settings(App& a) {
     if (a.audio) SDL_SetAudioStreamGain(a.audio, a.set.volume / 100.0f);
     if (a.frame) SDL_SetTextureScaleMode(a.frame,
         a.set.linearFilter ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
+}
+
+// ------------------------------------------------------------------ layout
+
+static constexpr bool kAndroid =
+#ifdef __ANDROID__
+    true;
+#else
+    false;
+#endif
+
+// Menus and touch controls grow with this; AUTO picks a readable phone size.
+static float ui_scale(const App& a) {
+    if (a.set.uiScale >= 100) return a.set.uiScale / 100.0f;
+    return kAndroid ? 1.5f : 1.0f;
+}
+
+// Keep 720 logical pixels tall and widen to the window aspect, so phones get
+// the whole screen instead of 16:9 letterbox bars.
+static void update_logical(App& a) {
+    if (!a.win || !a.ren) return;
+    int ww = 0, wh = 0;
+    SDL_GetWindowSize(a.win, &ww, &wh);
+    if (ww <= 0 || wh <= 0) return;
+    int vw = (int)std::lround(720.0 * (double)ww / (double)wh);
+    a.vw = std::clamp(vw, 1120, 2200);
+    SDL_SetRenderLogicalPresentation(a.ren, a.vw, 720, SDL_LOGICAL_PRESENTATION_LETTERBOX);
 }
 
 // ------------------------------------------------------------------ paths
@@ -720,6 +786,44 @@ static bool touch_enabled(App& a) {
 #endif
 }
 
+// One source of truth for where the overlay is drawn and where it is hit-tested.
+struct TouchButton { float x, y, r; const char* label; int bit; };
+struct TouchLayout {
+    float stickX, stickY, stickR, knobR, travel;
+    float cX, cY, cR, cKnob, cTravel;
+    TouchButton btn[6];
+    float pauseX, pauseY, pauseR;
+};
+
+static TouchLayout touch_layout(const App& a) {
+    const float u = ui_scale(a);
+    const float vw = (float)a.vw;
+    TouchLayout L{};
+    L.stickX = 130 * u;
+    L.stickY = 720 - 130 * u;
+    L.stickR = 115 * u;
+    L.knobR = 48 * u;
+    L.travel = 95 * u;
+
+    L.cX = vw - 300 * u;
+    L.cY = 120 * u;
+    L.cR = 55 * u;
+    L.cKnob = 25 * u;
+    L.cTravel = 38 * u;
+
+    L.btn[0] = {vw - 100 * u, 720 - 100 * u, 70 * u, "A", RETRO_DEVICE_ID_JOYPAD_B};
+    L.btn[1] = {vw - 240 * u, 720 - 80 * u, 56 * u, "B", RETRO_DEVICE_ID_JOYPAD_Y};
+    L.btn[2] = {vw - 180 * u, 720 - 220 * u, 58 * u, "R", RETRO_DEVICE_ID_JOYPAD_R2};
+    L.btn[3] = {vw - 300 * u, 720 - 200 * u, 50 * u, "Z", RETRO_DEVICE_ID_JOYPAD_L2};
+    L.btn[4] = {vw - 420 * u, 720 - 110 * u, 44 * u, "L", RETRO_DEVICE_ID_JOYPAD_SELECT};
+    L.btn[5] = {vw - 60 * u, 720 - 300 * u, 40 * u, "START", RETRO_DEVICE_ID_JOYPAD_START};
+
+    L.pauseX = vw - 50 * u;
+    L.pauseY = 40 * u;
+    L.pauseR = 32 * u;
+    return L;
+}
+
 static bool key_down(const bool* k, SDL_Scancode sc) { return k[sc]; }
 
 static void update_input(App& a) {
@@ -832,25 +936,21 @@ static void update_input(App& a) {
 
     // touch overlay
     if (a.screen == SCR_PLAY && touch_enabled(a)) {
+        TouchLayout L = touch_layout(a);
         if (a.tStick.active) {
-            float dx = std::clamp(a.tStick.x - 190.f, -120.f, 120.f);
-            float dy = std::clamp(a.tStick.y - 500.f, -120.f, 120.f);
-            a.analogX = (int16_t)(dx / 120.f * 32767.f);
-            a.analogY = (int16_t)(dy / 120.f * 32767.f);
+            float dx = std::clamp(a.tStick.x - L.stickX, -L.travel, L.travel);
+            float dy = std::clamp(a.tStick.y - L.stickY, -L.travel, L.travel);
+            a.analogX = (int16_t)(dx / L.travel * 32767.f);
+            a.analogY = (int16_t)(dy / L.travel * 32767.f);
         }
         if (a.tCStick.active) {
-            float dx = std::clamp(a.tCStick.x - 890.f, -55.f, 55.f);
-            float dy = std::clamp(a.tCStick.y - 620.f, -55.f, 55.f);
-            a.cstickX = (int16_t)(dx / 55.f * 32767.f);
-            a.cstickY = (int16_t)(dy / 55.f * 32767.f);
+            float dx = std::clamp(a.tCStick.x - L.cX, -L.cTravel, L.cTravel);
+            float dy = std::clamp(a.tCStick.y - L.cY, -L.cTravel, L.cTravel);
+            a.cstickX = (int16_t)(dx / L.cTravel * 32767.f);
+            a.cstickY = (int16_t)(dy / L.cTravel * 32767.f);
         }
-        static const int bits[6] = {
-            RETRO_DEVICE_ID_JOYPAD_B, RETRO_DEVICE_ID_JOYPAD_Y,
-            RETRO_DEVICE_ID_JOYPAD_L2, RETRO_DEVICE_ID_JOYPAD_R2,
-            RETRO_DEVICE_ID_JOYPAD_SELECT, RETRO_DEVICE_ID_JOYPAD_START
-        };
         for (int i = 0; i < 6; i++)
-            if (a.tBtn[i].active) a.padMask |= 1 << bits[i];
+            if (a.tBtn[i].active) a.padMask |= 1 << L.btn[i].bit;
     }
 }
 
@@ -862,15 +962,13 @@ static void to_logical(App& a, float nx, float ny, float& lx, float& ly) {
     SDL_RenderCoordinatesFromWindow(a.ren, nx * ww, ny * wh, &lx, &ly);
 }
 
-static int touch_button_hit(float x, float y) {
-    struct B { float x, y, r; };
-    static const B b[6] = {
-        {1090, 520, 60}, {975, 600, 48}, {1200, 400, 44},
-        {1000, 420, 44}, {890, 470, 40}, {1210, 300, 32}
-    };
+static int touch_button_hit(const App& a, float x, float y) {
+    TouchLayout L = touch_layout(a);
+    const float slop = 12 * ui_scale(a);
     for (int i = 0; i < 6; i++) {
-        float dx = x - b[i].x, dy = y - b[i].y;
-        if (dx * dx + dy * dy <= b[i].r * b[i].r) return i;
+        float dx = x - L.btn[i].x, dy = y - L.btn[i].y;
+        float r = L.btn[i].r + slop;
+        if (dx * dx + dy * dy <= r * r) return i;
     }
     return -1;
 }
@@ -879,22 +977,23 @@ static void finger_down(App& a, const SDL_TouchFingerEvent& e) {
     if (a.screen != SCR_PLAY || a.paused || !touch_enabled(a)) return;
     float x, y;
     to_logical(a, e.x, e.y, x, y);
-    if (std::hypot(x - 1240.f, y - 44.f) < 34.f) {
+    TouchLayout L = touch_layout(a);
+    if (std::hypot(x - L.pauseX, y - L.pauseY) < L.pauseR + 12) {
         a.paused = true;
         a.screen = SCR_PAUSE;
         a.nav = 0;
         if (a.audio) SDL_PauseAudioStreamDevice(a.audio);
         return;
     }
-    if (!a.tStick.active && std::hypot(x - 190.f, y - 500.f) < 150.f) {
+    if (!a.tStick.active && std::hypot(x - L.stickX, y - L.stickY) < L.stickR + 24) {
         a.tStick = {e.fingerID, true, x, y};
         return;
     }
-    if (!a.tCStick.active && std::hypot(x - 890.f, y - 620.f) < 70.f) {
+    if (!a.tCStick.active && std::hypot(x - L.cX, y - L.cY) < L.cR + 20) {
         a.tCStick = {e.fingerID, true, x, y};
         return;
     }
-    int b = touch_button_hit(x, y);
+    int b = touch_button_hit(a, x, y);
     if (b >= 0) {
         for (int i = 0; i < 6; i++)
             if (!a.tBtn[i].active) { a.tBtn[i] = {e.fingerID, true, x, y}; return; }
@@ -925,56 +1024,72 @@ static bool ui_button(App& a, int idx, SDL_FRect r, const char* label, const cha
     bool sel = (a.nav == idx);
     fill_rect(a.ren, r.x, r.y, r.w, r.h, sel ? C_RED : C_PANEL);
     border_rect(a.ren, r.x, r.y, r.w, r.h, sel ? SDL_Color{255, 120, 110, 255} : SDL_Color{60, 70, 96, 255});
-    float s = 2.0f;
-    draw_text(a.ren, a.white, r.x + 22, r.y + (r.h - 7 * s) * 0.5f, s, C_TEXT, label);
+    float s = std::min(2.0f * ui_scale(a), (r.h - 10) / 7.0f);
+    float ty = r.y + (r.h - 7 * s) * 0.5f;
+    draw_text(a.ren, a.white, r.x + 22, ty, s, C_TEXT, label);
     if (value) {
         float vw = text_width(value, s);
-        draw_text(a.ren, a.white, r.x + r.w - vw - 22, r.y + (r.h - 7 * s) * 0.5f, s, C_GOLD, value);
+        draw_text(a.ren, a.white, r.x + r.w - vw - 22, ty, s, C_GOLD, value);
     }
     return (hover && a.clicked) || (sel && a.enter);
 }
 
 static void ui_title(App& a, const char* title, const char* sub = nullptr) {
-    draw_text(a.ren, a.white, 70, 54, 5, C_TEXT, title);
-    fill_rect(a.ren, 70, 112, 140, 5, C_RED);
-    if (sub) draw_text(a.ren, a.white, 72, 128, 2, C_DIM, sub);
+    float u = ui_scale(a);
+    draw_text(a.ren, a.white, 70, 42, 3.0f + 2.0f * u, C_TEXT, title);
+    fill_rect(a.ren, 70, 100 + 8 * u, 140, 5, C_RED);
+    if (sub) draw_text(a.ren, a.white, 72, 116 + 14 * u, 2.0f * u, C_DIM, sub);
 }
 
 static void draw_toast(App& a) {
     if (a.toast.empty() || SDL_GetTicks() > a.toastUntil) return;
-    float w = text_width(a.toast.c_str(), 2) + 48;
-    fill_rect(a.ren, 640 - w / 2, 650, w, 44, SDL_Color{0, 0, 0, 210});
-    border_rect(a.ren, 640 - w / 2, 650, w, 44, C_GOLD);
-    draw_text_center(a.ren, a.white, 640, 664, 2, C_GOLD, a.toast.c_str());
+    float u = ui_scale(a);
+    float w = text_width(a.toast.c_str(), 2 * u) + 48;
+    float cx = (float)a.vw * 0.5f;
+    fill_rect(a.ren, cx - w / 2, 650, w, 44, SDL_Color{0, 0, 0, 210});
+    border_rect(a.ren, cx - w / 2, 650, w, 44, C_GOLD);
+    draw_text_center(a.ren, a.white, cx, 664, 2 * u, C_GOLD, a.toast.c_str());
 }
 
 static void draw_launcher(App& a) {
-    fill_rect(a.ren, 0, 0, 1280, 720, C_BG);
-    fill_rect(a.ren, 0, 0, 1280, 8, C_RED);
-    fill_rect(a.ren, 0, 700, 1280, 20, SDL_Color{10, 12, 18, 255});
+    const float u = ui_scale(a);
+    const float ts = 2.0f * u;
+    fill_rect(a.ren, 0, 0, (float)a.vw, 720, C_BG);
+    fill_rect(a.ren, 0, 0, (float)a.vw, 8, C_RED);
+    fill_rect(a.ren, 0, 700, (float)a.vw, 20, SDL_Color{10, 12, 18, 255});
 
-    draw_text(a.ren, a.white, 70, 62, 7, C_TEXT, "MARIO KART 64");
-    draw_text(a.ren, a.white, 74, 132, 2, C_RED, "N64 PLAYER  -  PC / MOBILE");
-    draw_text(a.ren, a.white, 74, 162, 2, C_DIM,
-              "Real game. Real tracks. Software-rendered N64 core.");
+    const float contentW = std::min(1240.0f, (float)a.vw - 140.0f);
+    const float x0 = ((float)a.vw - contentW) * 0.5f;
+    const float bw = contentW * 0.46f;
+    const float px = x0 + bw + 40;
+    const float pw = contentW - bw - 40;
+
+    if (a.logoTex) {
+        SDL_FRect lr{x0, 40, 120 * u, 120 * u};
+        SDL_RenderTexture(a.ren, a.logoTex, nullptr, &lr);
+    }
+    const float tx = x0 + (a.logoTex ? 140 * u : 0);
+    draw_text(a.ren, a.white, tx, 50, 4.0f + 2.0f * u, C_TEXT, "MARIO KART 64");
+    draw_text(a.ren, a.white, tx + 4, 118 + 10 * u, ts, C_RED, "N64 PLAYER  -  PC / MOBILE");
+    draw_text(a.ren, a.white, tx + 4, 144 + 14 * u, ts * 0.85f, C_DIM,
+              kAndroid ? "Touch controls, saved settings, real N64 gameplay."
+                       : "Real game. Real tracks. Software-rendered N64 core.");
 
     a.navCount = 5;
-    const float bx = 70, bw = 430, bh = 62, gap = 12;
-    if (ui_button(a, 0, {bx, 230, bw, bh}, "PLAY")) {
-        if (start_game(a)) {
-            toast(a, "Loading Mario Kart 64...");
-        }
+    const float bh = 52 + 12 * u, gap = 10, by = 230;
+    if (ui_button(a, 0, {x0, by, bw, bh}, "PLAY")) {
+        if (start_game(a)) toast(a, "Loading Mario Kart 64...");
     }
-    if (ui_button(a, 1, {bx, 230 + (bh + gap), bw, bh}, "SETTINGS")) {
+    if (ui_button(a, 1, {x0, by + (bh + gap), bw, bh}, "SETTINGS")) {
         a.settingsBack = SCR_LAUNCHER;
         a.screen = SCR_SETTINGS;
         a.nav = 0;
     }
-    if (ui_button(a, 2, {bx, 230 + 2 * (bh + gap), bw, bh}, "CONTROLS")) {
+    if (ui_button(a, 2, {x0, by + 2 * (bh + gap), bw, bh}, "CONTROLS")) {
         a.screen = SCR_CONTROLS;
         a.nav = 0;
     }
-    if (ui_button(a, 3, {bx, 230 + 3 * (bh + gap), bw, bh}, "CHANGE ROM...")) {
+    if (ui_button(a, 3, {x0, by + 3 * (bh + gap), bw, bh}, "CHANGE ROM...")) {
 #ifdef __ANDROID__
         toast(a, "ROM is bundled in the APK");
 #else
@@ -992,15 +1107,24 @@ static void draw_launcher(App& a) {
         }, &a, a.win, filters, 2, a.baseDir.c_str(), false);
 #endif
     }
-    if (ui_button(a, 4, {bx, 230 + 4 * (bh + gap), bw, bh}, "EXIT")) a.quit = true;
+    if (ui_button(a, 4, {x0, by + 4 * (bh + gap), bw, bh}, "EXIT")) a.quit = true;
 
-    // right panel
-    fill_rect(a.ren, 560, 230, 650, 390, C_PANEL);
-    border_rect(a.ren, 560, 230, 650, 390, SDL_Color{54, 62, 84, 255});
-    draw_text(a.ren, a.white, 590, 256, 3, C_GOLD, "QUICK START");
-    fill_rect(a.ren, 590, 292, 80, 4, C_GOLD);
+    fill_rect(a.ren, px, 230, pw, 390, C_PANEL);
+    border_rect(a.ren, px, 230, pw, 390, SDL_Color{54, 62, 84, 255});
+    draw_text(a.ren, a.white, px + 26, 254, 2.0f + u, C_GOLD, "QUICK START");
+    fill_rect(a.ren, px + 26, 284, 80, 4, C_GOLD);
 
-    static const char* lines[] = {
+    static const char* padLines[] = {
+        "Left stick       steer",
+        "A                accelerate",
+        "B                brake / reverse",
+        "Z                use item",
+        "R                hop / drift",
+        "START            start / pause",
+        "II (top right)   player menu",
+        "Settings         UI scale + sound",
+    };
+    static const char* keyLines[] = {
         "Arrows / WASD / left stick   steer",
         "Space / pad A                accelerate",
         "Shift / pad B                brake / reverse",
@@ -1010,41 +1134,50 @@ static void draw_launcher(App& a) {
         "Esc                          player menu",
         "F5 / F7                      save / load state",
     };
+    const char* const* lines = kAndroid ? padLines : keyLines;
+    const float lineH = 24 + 5 * u;
     for (int i = 0; i < 8; i++)
-        draw_text(a.ren, a.white, 590, 316 + i * 30, 2,
+        draw_text(a.ren, a.white, px + 26, 300 + i * lineH, ts * 0.9f,
                   i < 5 ? C_TEXT : C_DIM, lines[i]);
 
-    draw_text(a.ren, a.white, 590, 566, 2, C_DIM, "ROM");
+    draw_text(a.ren, a.white, px + 26, 566, ts * 0.9f, C_DIM, "ROM");
     std::string rp = a.romPath;
     if (rp.size() > 44) rp = "..." + rp.substr(rp.size() - 41);
-    draw_text(a.ren, a.white, 636, 566, 2,
+    draw_text(a.ren, a.white, px + 26 + 4 * ts, 566, ts * 0.9f,
               a.romData.empty() ? C_DIM : C_GREEN, rp.c_str());
 
-    draw_text(a.ren, a.white, 70, 668, 2, C_DIM, "Developed by fanom");
+    draw_text(a.ren, a.white, x0, 668, ts * 0.9f, C_DIM, "Developed by fanom");
     if (!a.coreError.empty())
-        draw_text(a.ren, a.white, 70, 692, 2, C_RED, a.coreError.c_str());
+        draw_text(a.ren, a.white, x0, 692, ts * 0.8f, C_RED, a.coreError.c_str());
 
     draw_toast(a);
 }
 
 static void draw_settings(App& a) {
-    fill_rect(a.ren, 0, 0, 1280, 720, C_BG);
-    fill_rect(a.ren, 0, 0, 1280, 8, C_RED);
+    const float u = ui_scale(a);
+    const float ts = 2.0f * u;
+    fill_rect(a.ren, 0, 0, (float)a.vw, 720, C_BG);
+    fill_rect(a.ren, 0, 0, (float)a.vw, 8, C_RED);
     ui_title(a, "SETTINGS", "Changes apply immediately and are saved.");
 
-    a.navCount = 7;
-    const float x = 70, w = 760, h = 54, y0 = 190, gap = 12;
-    if (ui_button(a, 0, {x, y0, w, h}, "Fullscreen", a.set.fullscreen ? "ON" : "OFF")) {
+    a.navCount = 8;
+    const float contentW = std::min(1120.0f, (float)a.vw - 140.0f);
+    const float x0 = ((float)a.vw - contentW) * 0.5f;
+    const float w = kAndroid ? contentW : contentW * 0.64f;
+    const float h = 52, gap = 8, y0 = 172;
+    auto row = [&](int i) { return y0 + i * (h + gap); };
+
+    if (ui_button(a, 0, {x0, row(0), w, h}, "Fullscreen", a.set.fullscreen ? "ON" : "OFF")) {
         a.set.fullscreen = !a.set.fullscreen;
         apply_settings(a); save_settings(a);
     }
-    if (ui_button(a, 1, {x, y0 + (h + gap), w, h}, "Frame limit",
+    if (ui_button(a, 1, {x0, row(1), w, h}, "Frame limit",
                   a.set.frameLimit == 30 ? "30 FPS" : "60 FPS")) {
         a.set.frameLimit = a.set.frameLimit == 60 ? 30 : 60;
         save_settings(a);
     }
     char vol[32]; snprintf(vol, sizeof(vol), "%d%%", a.set.volume);
-    if (ui_button(a, 2, {x, y0 + 2 * (h + gap), w, h}, "Volume", vol)) {
+    if (ui_button(a, 2, {x0, row(2), w, h}, "Volume", vol)) {
         a.set.volume = (a.set.volume + 10) % 110;
         apply_settings(a); save_settings(a);
     }
@@ -1052,41 +1185,80 @@ static void draw_settings(App& a) {
         if (a.left)  { a.set.volume = std::max(0, a.set.volume - 10); apply_settings(a); save_settings(a); }
         if (a.right) { a.set.volume = std::min(100, a.set.volume + 10); apply_settings(a); save_settings(a); }
     }
-    if (ui_button(a, 3, {x, y0 + 3 * (h + gap), w, h}, "Show FPS", a.set.showFps ? "ON" : "OFF")) {
+    if (ui_button(a, 3, {x0, row(3), w, h}, "Show FPS", a.set.showFps ? "ON" : "OFF")) {
         a.set.showFps = !a.set.showFps; save_settings(a);
     }
     const char* touchNames[] = {"AUTO", "ON", "OFF"};
-    if (ui_button(a, 4, {x, y0 + 4 * (h + gap), w, h}, "Touch controls", touchNames[a.set.touchMode])) {
+    if (ui_button(a, 4, {x0, row(4), w, h}, "Touch controls", touchNames[a.set.touchMode])) {
         a.set.touchMode = (a.set.touchMode + 1) % 3; save_settings(a);
     }
-    if (ui_button(a, 5, {x, y0 + 5 * (h + gap), w, h}, "Texture filter",
+    static const int scales[] = {0, 100, 125, 150, 175};
+    static const char* scaleNames[] = {"AUTO", "100%", "125%", "150%", "175%"};
+    int si = 0;
+    for (int i = 0; i < 5; i++) if (scales[i] == a.set.uiScale) si = i;
+    if (ui_button(a, 5, {x0, row(5), w, h}, "UI scale", scaleNames[si])) {
+        a.set.uiScale = scales[(si + 1) % 5];
+        save_settings(a);
+    }
+    if (ui_button(a, 6, {x0, row(6), w, h}, "Texture filter",
                   a.set.linearFilter ? "LINEAR" : "NEAREST")) {
         a.set.linearFilter = !a.set.linearFilter; apply_settings(a); save_settings(a);
     }
-    if (ui_button(a, 6, {x, y0 + 6 * (h + gap), w, h}, "Back")) {
+    if (ui_button(a, 7, {x0, row(7), w, h}, "Back")) {
         a.screen = a.settingsBack;
         a.nav = 0;
     }
 
-    fill_rect(a.ren, 880, 190, 330, 300, C_PANEL);
-    draw_text(a.ren, a.white, 906, 214, 2, C_GOLD, "DISPLAY");
-    draw_text(a.ren, a.white, 906, 250, 2, C_DIM, "4:3 picture, letterboxed.");
-    draw_text(a.ren, a.white, 906, 276, 2, C_DIM, "Frame limit 30 keeps game");
-    draw_text(a.ren, a.white, 906, 302, 2, C_DIM, "speed with 30 fps output");
-    draw_text(a.ren, a.white, 906, 328, 2, C_DIM, "(2 core steps / frame).");
-    draw_text(a.ren, a.white, 906, 370, 2, C_GOLD, "SAVE DATA");
-    draw_text(a.ren, a.white, 906, 398, 2, C_DIM, "SRAM + state live in the");
-    draw_text(a.ren, a.white, 906, 424, 2, C_DIM, "player save folder.");
+    if (!kAndroid) {
+        const float ix = x0 + w + 40, iw = contentW - w - 40;
+        fill_rect(a.ren, ix, y0, iw, 320, C_PANEL);
+        draw_text(a.ren, a.white, ix + 26, y0 + 22, 2.0f + u, C_GOLD, "DISPLAY");
+        draw_text(a.ren, a.white, ix + 26, y0 + 58, ts, C_DIM, "4:3 picture, letterboxed.");
+        draw_text(a.ren, a.white, ix + 26, y0 + 84, ts, C_DIM, "UI scale resizes menus and");
+        draw_text(a.ren, a.white, ix + 26, y0 + 110, ts, C_DIM, "the touch overlay.");
+        draw_text(a.ren, a.white, ix + 26, y0 + 146, 2.0f + u, C_GOLD, "SAVE DATA");
+        draw_text(a.ren, a.white, ix + 26, y0 + 180, ts, C_DIM, "SRAM + state live in the");
+        draw_text(a.ren, a.white, ix + 26, y0 + 206, ts, C_DIM, "player save folder.");
+    }
 
-    draw_text(a.ren, a.white, 70, 668, 2, C_DIM, "Esc / Back returns.");
+    draw_text(a.ren, a.white, x0, 668, ts * 0.9f, C_DIM, "Esc / Back returns.");
     draw_toast(a);
 }
 
 static void draw_controls(App& a) {
-    fill_rect(a.ren, 0, 0, 1280, 720, C_BG);
-    fill_rect(a.ren, 0, 0, 1280, 8, C_RED);
-    ui_title(a, "CONTROLS", "Click a binding, then press the key you want.");
+    const float u = ui_scale(a);
+    const float ts = 2.0f * u;
+    fill_rect(a.ren, 0, 0, (float)a.vw, 720, C_BG);
+    fill_rect(a.ren, 0, 0, (float)a.vw, 8, C_RED);
 
+    if (kAndroid) {
+        ui_title(a, "TOUCH CONTROLS", "The overlay appears while you race. Size it in Settings.");
+        a.navCount = 1;
+        static const char* rows[] = {
+            "Left stick        steer",
+            "A                 accelerate",
+            "B                 brake / reverse",
+            "Z                 use item",
+            "R                 hop / drift",
+            "L                 look behind",
+            "C pad             camera",
+            "START             start / pause race",
+            "II (top right)    player menu",
+            "Settings          UI scale + sound",
+        };
+        const float x = 70, w = std::min(1000.0f, (float)a.vw - 140.0f);
+        for (int i = 0; i < 10; i++)
+            draw_text(a.ren, a.white, x, 190 + i * (28 + 8 * u), ts,
+                      i < 8 ? C_TEXT : C_DIM, rows[i]);
+        if (ui_button(a, 0, {x, 618, std::min(420.0f, w), 52}, "Back")) {
+            a.screen = SCR_LAUNCHER;
+            a.nav = 0;
+        }
+        draw_toast(a);
+        return;
+    }
+
+    ui_title(a, "CONTROLS", "Click a binding, then press the key you want.");
     a.navCount = ACT_COUNT + 2;
     const float x = 70, w = 650, h = 36, y0 = 168, gap = 4;
     for (int i = 0; i < ACT_COUNT; i++) {
@@ -1108,8 +1280,9 @@ static void draw_controls(App& a) {
         a.nav = 0;
     }
 
-    fill_rect(a.ren, 760, 168, 450, 400, C_PANEL);
-    draw_text(a.ren, a.white, 786, 192, 2, C_GOLD, "GAMEPAD (standard layout)");
+    const float px = std::min(760.0f, (float)a.vw - 520.0f);
+    fill_rect(a.ren, px, 168, 450, 400, C_PANEL);
+    draw_text(a.ren, a.white, px + 26, 192, 2.0f + u, C_GOLD, "GAMEPAD (standard layout)");
     static const char* pad[] = {
         "A (south)        accelerate",
         "B (east)         brake / reverse",
@@ -1123,10 +1296,10 @@ static void draw_controls(App& a) {
         "D-pad            menu navigation",
     };
     for (int i = 0; i < 10; i++)
-        draw_text(a.ren, a.white, 786, 226 + i * 30, 2, C_TEXT, pad[i]);
+        draw_text(a.ren, a.white, px + 26, 226 + i * 30, std::min(ts, 2.4f), C_TEXT, pad[i]);
 
-    draw_text(a.ren, a.white, 760, 600, 2, C_DIM, "Steering is always WASD / arrows.");
-    draw_text(a.ren, a.white, 760, 626, 2, C_DIM, "Tab = fast forward, F8 = reset game.");
+    draw_text(a.ren, a.white, px, 600, ts * 0.9f, C_DIM, "Steering is always WASD / arrows.");
+    draw_text(a.ren, a.white, px, 626, ts * 0.9f, C_DIM, "Tab = fast forward, F8 = reset game.");
     draw_toast(a);
 }
 
@@ -1134,44 +1307,83 @@ static void draw_game(App& a) {
     set_color(a.ren, SDL_Color{0, 0, 0, 255});
     SDL_RenderClear(a.ren);
 
-    float gx = 160, gy = 0, gw = 960, gh = 720;
+    float gw = 960, gh = 720;
+    float gx = ((float)a.vw - gw) * 0.5f;
     if (a.haveFrame && a.frame) {
-        SDL_FRect dst{gx, gy, gw, gh};
+        SDL_FRect dst{gx, 0, gw, gh};
         SDL_RenderTexture(a.ren, a.frame, nullptr, &dst);
     } else {
-        draw_text_center(a.ren, a.white, 640, 340, 3, C_TEXT, "LOADING...");
+        draw_text_center(a.ren, a.white, (float)a.vw * 0.5f, 340, 3 * ui_scale(a), C_TEXT, "LOADING...");
     }
 
     if (a.set.showFps) {
         char fps[32]; snprintf(fps, sizeof(fps), "%d FPS", a.fpsShown);
-        draw_text(a.ren, a.white, 14, 10, 2, C_GOLD, fps);
+        draw_text(a.ren, a.white, 14, 10, 2 * ui_scale(a), C_GOLD, fps);
     }
 
     if (touch_enabled(a)) {
-        SDL_Color base{255, 255, 255, 45};
-        SDL_Color knob{255, 255, 255, 110};
-        fill_circle(a.ren, a.white, 190, 500, 120, base);
-        float kx = a.tStick.active ? std::clamp(a.tStick.x, 70.f, 310.f) : 190.f;
-        float ky = a.tStick.active ? std::clamp(a.tStick.y, 380.f, 620.f) : 500.f;
-        fill_circle(a.ren, a.white, kx, ky, 44, knob);
+        TouchLayout L = touch_layout(a);
+        const float u = ui_scale(a);
 
-        struct B { float x, y, r; const char* t; };
-        static const B btns[6] = {
-            {1090, 520, 58, "A"}, {975, 600, 46, "B"}, {1200, 400, 42, "Z"},
-            {1000, 420, 42, "R"}, {890, 470, 38, "L"}, {1210, 300, 30, "II"}
+        // left analog stick
+        fill_circle(a.ren, a.white, L.stickX + 4 * u, L.stickY + 5 * u, L.stickR + 2, {0, 0, 0, 70});
+        fill_circle(a.ren, a.white, L.stickX, L.stickY, L.stickR, {12, 16, 26, 100});
+        ring_circle(a.ren, a.white, L.stickX, L.stickY, L.stickR, 5 * u, {255, 255, 255, 80});
+        ring_circle(a.ren, a.white, L.stickX, L.stickY, L.stickR * 0.62f, 2 * u, {255, 255, 255, 40});
+
+        float kx = L.stickX, ky = L.stickY;
+        if (a.tStick.active) {
+            float dx = a.tStick.x - L.stickX, dy = a.tStick.y - L.stickY;
+            float len = std::hypot(dx, dy);
+            if (len > L.travel) { dx *= L.travel / len; dy *= L.travel / len; }
+            kx += dx; ky += dy;
+        }
+        fill_circle(a.ren, a.white, kx + 3 * u, ky + 4 * u, L.knobR, {0, 0, 0, 80});
+        fill_circle(a.ren, a.white, kx, ky, L.knobR,
+                    a.tStick.active ? SDL_Color{255, 208, 74, 220} : SDL_Color{226, 232, 246, 200});
+        ring_circle(a.ren, a.white, kx, ky, L.knobR, 3 * u, {255, 255, 255, 150});
+
+        // camera pad
+        fill_circle(a.ren, a.white, L.cX + 3 * u, L.cY + 4 * u, L.cR + 2, {0, 0, 0, 70});
+        fill_circle(a.ren, a.white, L.cX, L.cY, L.cR, {12, 16, 26, 120});
+        ring_circle(a.ren, a.white, L.cX, L.cY, L.cR, 3 * u, {255, 255, 255, 90});
+        float cx = L.cX, cy = L.cY;
+        if (a.tCStick.active) {
+            float dx = a.tCStick.x - L.cX, dy = a.tCStick.y - L.cY;
+            float len = std::hypot(dx, dy);
+            if (len > L.cTravel) { dx *= L.cTravel / len; dy *= L.cTravel / len; }
+            cx += dx; cy += dy;
+        }
+        fill_circle(a.ren, a.white, cx, cy, L.cKnob,
+                    a.tCStick.active ? SDL_Color{255, 208, 74, 220} : SDL_Color{220, 226, 240, 190});
+        draw_text_center(a.ren, a.white, L.cX, L.cY - L.cR - 10 * u, 1.8f * u,
+                         SDL_Color{240, 244, 255, 180}, "C");
+
+        static const SDL_Color accents[6] = {
+            {232, 72, 60, 255}, {70, 140, 235, 255}, {255, 190, 60, 255},
+            {90, 200, 130, 255}, {170, 180, 200, 255}, {255, 208, 74, 255},
         };
         for (int i = 0; i < 6; i++) {
-            fill_circle(a.ren, a.white, btns[i].x, btns[i].y, btns[i].r,
-                        a.tBtn[i].active ? SDL_Color{214, 48, 44, 150} : SDL_Color{20, 24, 36, 120});
-            border_rect(a.ren, btns[i].x - btns[i].r, btns[i].y - btns[i].r,
-                        btns[i].r * 2, btns[i].r * 2, SDL_Color{255, 255, 255, 90});
-            draw_text_center(a.ren, a.white, btns[i].x, btns[i].y - 10, 2,
-                             SDL_Color{255, 255, 255, 210}, btns[i].t);
+            const TouchButton& b = L.btn[i];
+            bool on = a.tBtn[i].active;
+            SDL_Color ac = accents[i];
+            fill_circle(a.ren, a.white, b.x + 3 * u, b.y + 5 * u, b.r + 2, {0, 0, 0, 80});
+            fill_circle(a.ren, a.white, b.x, b.y, b.r,
+                        on ? SDL_Color{ac.r, ac.g, ac.b, 235} : SDL_Color{12, 16, 26, 155});
+            ring_circle(a.ren, a.white, b.x, b.y, b.r, 4 * u,
+                        {ac.r, ac.g, ac.b, (Uint8)(on ? 255 : 190)});
+            float ls = (i == 5 ? 1.7f : 2.6f) * u;
+            draw_text_center(a.ren, a.white, b.x, b.y - 3.5f * ls, ls,
+                             on ? SDL_Color{20, 20, 24, 255} : SDL_Color{240, 244, 255, 235},
+                             b.label);
         }
-        fill_circle(a.ren, a.white, 890, 620, 55, SDL_Color{255, 255, 255, 35});
-        draw_text_center(a.ren, a.white, 890, 610, 2, SDL_Color{255, 255, 255, 160}, "C");
-        fill_circle(a.ren, a.white, 1240, 44, 30, SDL_Color{20, 24, 36, 140});
-        draw_text_center(a.ren, a.white, 1240, 34, 2, C_TEXT, "II");
+
+        // app pause button
+        fill_circle(a.ren, a.white, L.pauseX + 3 * u, L.pauseY + 4 * u, L.pauseR + 2, {0, 0, 0, 70});
+        fill_circle(a.ren, a.white, L.pauseX, L.pauseY, L.pauseR, {12, 16, 26, 155});
+        ring_circle(a.ren, a.white, L.pauseX, L.pauseY, L.pauseR, 3 * u, {255, 255, 255, 110});
+        draw_text_center(a.ren, a.white, L.pauseX, L.pauseY - 7 * 1.1f * u, 2.2f * u,
+                         SDL_Color{240, 244, 255, 230}, "II");
     }
 
     draw_toast(a);
@@ -1179,14 +1391,19 @@ static void draw_game(App& a) {
 
 static void draw_pause(App& a) {
     draw_game(a);
-    fill_rect(a.ren, 0, 0, 1280, 720, SDL_Color{0, 0, 0, 190});
-    fill_rect(a.ren, 350, 110, 580, 520, SDL_Color{24, 28, 42, 245});
-    border_rect(a.ren, 350, 110, 580, 520, C_RED);
-    draw_text_center(a.ren, a.white, 640, 136, 4, C_TEXT, "PAUSED");
-    fill_rect(a.ren, 590, 186, 100, 4, C_RED);
+    const float u = ui_scale(a);
+    const float ts = 2.0f * u;
+    const float cx = (float)a.vw * 0.5f;
+    fill_rect(a.ren, 0, 0, (float)a.vw, 720, SDL_Color{0, 0, 0, 190});
+    const float pw = std::min(620.0f, (float)a.vw - 160.0f);
+    const float px = cx - pw * 0.5f;
+    fill_rect(a.ren, px, 96, pw, 548, SDL_Color{24, 28, 42, 245});
+    border_rect(a.ren, px, 96, pw, 548, C_RED);
+    draw_text_center(a.ren, a.white, cx, 122, 4.0f + u, C_TEXT, "PAUSED");
+    fill_rect(a.ren, cx - 50, 176, 100, 4, C_RED);
 
     a.navCount = 6;
-    const float x = 390, w = 500, h = 52, y0 = 216, gap = 10;
+    const float x = px + 40, w = pw - 80, h = 54, gap = 8, y0 = 210;
     if (ui_button(a, 0, {x, y0, w, h}, "Resume")) {
         a.paused = false;
         if (a.audio) SDL_ResumeAudioStreamDevice(a.audio);
@@ -1212,7 +1429,9 @@ static void draw_pause(App& a) {
         if (a.audio) SDL_PauseAudioStreamDevice(a.audio);
     }
 
-    draw_text_center(a.ren, a.white, 640, 590, 2, C_DIM, "F5 save  |  F7 load  |  F8 reset");
+    draw_text_center(a.ren, a.white, cx, 600, ts * 0.85f, C_DIM,
+                     kAndroid ? "Tap II while racing to reopen this menu." :
+                                "F5 save  |  F7 load  |  F8 reset");
     draw_toast(a);
 }
 
@@ -1277,6 +1496,10 @@ static void poll_events(App& a) {
                     SDL_RenderCoordinatesFromWindow(a.ren, e.button.x, e.button.y, &lx, &ly);
                     a.mx = lx; a.my = ly; a.clicked = true;
                 }
+                break;
+            case SDL_EVENT_WINDOW_RESIZED:
+            case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+                update_logical(a);
                 break;
             case SDL_EVENT_GAMEPAD_ADDED:
                 if (!a.pad) a.pad = SDL_OpenGamepad(e.gdevice.which);
@@ -1530,8 +1753,34 @@ static int state_test(App& a) {
 // ------------------------------------------------------------------ main
 
 int main(int argc, char** argv) {
+#ifdef _WIN32
+    // Built as a windowed app, so no console pops up on double-click. Borrow the
+    // parent console when run from a shell (self-tests), and stay silent otherwise.
+    {
+        HANDLE so = GetStdHandle(STD_OUTPUT_HANDLE);
+        bool havePipe = so && so != INVALID_HANDLE_VALUE &&
+                        (GetFileType(so) == FILE_TYPE_PIPE || GetFileType(so) == FILE_TYPE_DISK);
+        if (!havePipe) {
+            if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+                freopen("CONOUT$", "w", stdout);
+                freopen("CONOUT$", "w", stderr);
+            } else {
+                freopen("NUL", "w", stdout);
+                freopen("NUL", "w", stderr);
+            }
+        }
+    }
+#endif
     setvbuf(stdout, nullptr, _IONBF, 0);
     setvbuf(stderr, nullptr, _IONBF, 0);
+#ifdef _WIN32
+    // SDL's default Windows logger needs a real console; route logs to stderr so
+    // redirected test runs still capture [selftest]/[settings] lines.
+    SDL_SetLogOutputFunction([](void*, int, SDL_LogPriority,
+                                const char* message) {
+        fprintf(stderr, "%s\n", message);
+    }, nullptr);
+#endif
     int testFrames = 0;
     int autoFrames = 0;
     bool stateTest = false;
@@ -1621,7 +1870,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     SDL_SetRenderVSync(app.ren, 0);
-    SDL_SetRenderLogicalPresentation(app.ren, 1280, 720, SDL_LOGICAL_PRESENTATION_LETTERBOX);
+    update_logical(app);
     SDL_SetRenderDrawBlendMode(app.ren, SDL_BLENDMODE_BLEND);
 
     SDL_Surface* ws = SDL_CreateSurface(2, 2, SDL_PIXELFORMAT_RGBA8888);
@@ -1631,6 +1880,17 @@ int main(int argc, char** argv) {
         SDL_DestroySurface(ws);
     }
     if (app.white) SDL_SetTextureBlendMode(app.white, SDL_BLENDMODE_BLEND);
+
+    std::string logoPath =
+#ifdef __ANDROID__
+        "icon.bmp";
+#else
+        (fs::path(app.baseDir) / "icon.bmp").string();
+#endif
+    if (SDL_Surface* ls = SDL_LoadBMP(logoPath.c_str())) {
+        app.logoTex = SDL_CreateTextureFromSurface(app.ren, ls);
+        SDL_DestroySurface(ls);
+    }
 
     if (!app.set.fullscreen) SDL_SetWindowFullscreen(app.win, false);
     apply_settings(app);
@@ -1643,6 +1903,18 @@ int main(int argc, char** argv) {
         app.recordLimit = recordFrames;
         app.recordEvery = recordEvery;
     }
+#ifdef __ANDROID__
+    if (app.recordDir.empty()) {
+        const char* base = SDL_GetAndroidExternalStoragePath();
+        if (base) {
+            std::string shots = std::string(base) + "/shots";
+            std::error_code ec; fs::create_directories(shots, ec);
+            app.recordDir = shots;
+            app.recordLimit = 0; app.recordEvery = 90;
+            SDL_Log("[record] android shots -> %s", shots.c_str());
+        }
+    }
+#endif
 
     if (autostart) {
         if (!start_game(app)) SDL_Log("[start] %s", app.toast.c_str());
@@ -1651,6 +1923,7 @@ int main(int argc, char** argv) {
     if (settingsTest) {
         int rc = settings_test(app);
         shutdown_core(app);
+        if (app.logoTex) SDL_DestroyTexture(app.logoTex);
         SDL_DestroyTexture(app.white);
         if (app.frame) SDL_DestroyTexture(app.frame);
         SDL_DestroyRenderer(app.ren);
@@ -1662,6 +1935,7 @@ int main(int argc, char** argv) {
     if (!uiDir.empty()) {
         int rc = ui_test(app, uiDir);
         shutdown_core(app);
+        if (app.logoTex) SDL_DestroyTexture(app.logoTex);
         SDL_DestroyTexture(app.white);
         if (app.frame) SDL_DestroyTexture(app.frame);
         SDL_DestroyRenderer(app.ren);
@@ -1673,6 +1947,7 @@ int main(int argc, char** argv) {
     if (stateTest) {
         int rc = state_test(app);
         shutdown_core(app);
+        if (app.logoTex) SDL_DestroyTexture(app.logoTex);
         SDL_DestroyTexture(app.white);
         if (app.frame) SDL_DestroyTexture(app.frame);
         SDL_DestroyRenderer(app.ren);
@@ -1684,6 +1959,7 @@ int main(int argc, char** argv) {
     if (!autoDir.empty()) {
         int rc = auto_test(app, autoDir, autoFrames);
         shutdown_core(app);
+        if (app.logoTex) SDL_DestroyTexture(app.logoTex);
         SDL_DestroyTexture(app.white);
         if (app.frame) SDL_DestroyTexture(app.frame);
         SDL_DestroyRenderer(app.ren);
@@ -1695,6 +1971,7 @@ int main(int argc, char** argv) {
     if (testFrames > 0) {
         int rc = self_test(app, testFrames, shot);
         shutdown_core(app);
+        if (app.logoTex) SDL_DestroyTexture(app.logoTex);
         SDL_DestroyTexture(app.white);
         if (app.frame) SDL_DestroyTexture(app.frame);
         SDL_DestroyRenderer(app.ren);
@@ -1772,6 +2049,7 @@ int main(int argc, char** argv) {
     if (app.pad) SDL_CloseGamepad(app.pad);
     if (app.pad2) SDL_CloseGamepad(app.pad2);
     if (app.white) SDL_DestroyTexture(app.white);
+    if (app.logoTex) SDL_DestroyTexture(app.logoTex);
     if (app.frame) SDL_DestroyTexture(app.frame);
     SDL_DestroyRenderer(app.ren);
     SDL_DestroyWindow(app.win);
