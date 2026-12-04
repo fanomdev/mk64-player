@@ -106,6 +106,7 @@ struct TouchSlot {
     SDL_FingerID id = 0;
     bool active = false;
     float x = 0, y = 0;
+    int btn = -1;             // index into TouchLayout::btn, not the slot index
 };
 
 struct App {
@@ -116,8 +117,8 @@ struct App {
     SDL_Texture* logoTex = nullptr;
     int vw = 1280;            // logical width; height is always 720
     int frameW = 0, frameH = 0;
-    bool haveFrame = false;
-    SDL_AudioStream* audio = nullptr;
+    bool haveFrame = false;    SDL_AudioStream* audio = nullptr;
+    bool vsync = false;        // renderer is compositor-paced
     SDL_Gamepad* pad = nullptr;
     SDL_Gamepad* pad2 = nullptr;
 
@@ -861,6 +862,16 @@ static TouchLayout touch_layout(const App& a) {
     return L;
 }
 
+// A finger takes a free slot, but keeps the identity of the button it landed
+// on: the slot index is not the button index.
+static uint16_t touch_pad_mask(const App& a, const TouchLayout& L) {
+    uint16_t m = 0;
+    for (int i = 0; i < 6; i++)
+        if (a.tBtn[i].active && a.tBtn[i].btn >= 0)
+            m |= 1 << L.btn[a.tBtn[i].btn].bit;
+    return m;
+}
+
 static bool key_down(const bool* k, SDL_Scancode sc) { return k[sc]; }
 
 static void update_input(App& a) {
@@ -986,8 +997,7 @@ static void update_input(App& a) {
             a.cstickX = (int16_t)(dx / L.cTravel * 32767.f);
             a.cstickY = (int16_t)(dy / L.cTravel * 32767.f);
         }
-        for (int i = 0; i < 6; i++)
-            if (a.tBtn[i].active) a.padMask |= 1 << L.btn[i].bit;
+        a.padMask |= touch_pad_mask(a, L);
     }
 }
 
@@ -1008,6 +1018,12 @@ static int touch_button_hit(const App& a, float x, float y) {
         if (dx * dx + dy * dy <= r * r) return i;
     }
     return -1;
+}
+
+static bool touch_btn_down(const App& a, int i) {
+    for (int s = 0; s < 6; s++)
+        if (a.tBtn[s].active && a.tBtn[s].btn == i) return true;
+    return false;
 }
 
 static void finger_down(App& a, const SDL_TouchFingerEvent& e) {
@@ -1033,7 +1049,7 @@ static void finger_down(App& a, const SDL_TouchFingerEvent& e) {
     int b = touch_button_hit(a, x, y);
     if (b >= 0) {
         for (int i = 0; i < 6; i++)
-            if (!a.tBtn[i].active) { a.tBtn[i] = {e.fingerID, true, x, y}; return; }
+            if (!a.tBtn[i].active) { a.tBtn[i] = {e.fingerID, true, x, y, b}; return; }
     }
 }
 
@@ -1402,7 +1418,7 @@ static void draw_game(App& a) {
         };
         for (int i = 0; i < 6; i++) {
             const TouchButton& b = L.btn[i];
-            bool on = a.tBtn[i].active;
+            bool on = touch_btn_down(a, i);
             SDL_Color ac = accents[i];
             fill_circle(a.ren, a.white, b.x + 3 * u, b.y + 5 * u, b.r + 2, {0, 0, 0, 80});
             fill_circle(a.ren, a.white, b.x, b.y, b.r,
@@ -1689,6 +1705,14 @@ static int settings_test(App& a) {
             a.set.volume, a.set.frameLimit, (int)a.set.showFps,
             (int)a.set.keys[ACT_A], ok ? "PASS" : "FAIL");
 
+    // A finger parked in slot 0 must press the button it landed on, not "A".
+    TouchLayout TL = touch_layout(a);
+    a.tBtn[0] = {1, true, TL.btn[5].x, TL.btn[5].y, 5};
+    bool touchOk = touch_pad_mask(a, TL) == (1 << RETRO_DEVICE_ID_JOYPAD_START);
+    a.tBtn[0] = {};
+    SDL_Log("[touch] slot0->START %s", touchOk ? "PASS" : "FAIL");
+    ok = ok && touchOk;
+
     a.set = orig;
     save_settings(a);
     return ok ? 0 : 1;
@@ -1914,7 +1938,20 @@ int main(int argc, char** argv) {
         return 1;
     }
     SDL_Log("renderer=%s", SDL_GetRendererName(app.ren));
+#ifdef __ANDROID__
+    // On a ~60 Hz panel let the compositor pace us: a free-running 60 fps
+    // sleep loop beats against the refresh and shows up as stutter. On
+    // 90/120 Hz panels vsync would just double the emulator's work, so keep
+    // the software pacer there.
+    {
+        const SDL_DisplayMode* dm = SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay());
+        float hz = dm ? dm->refresh_rate : 0;
+        if (hz > 55 && hz < 75) app.vsync = SDL_SetRenderVSync(app.ren, 1);
+    }
+    if (!app.vsync) SDL_SetRenderVSync(app.ren, 0);
+#else
     SDL_SetRenderVSync(app.ren, 0);
+#endif
     update_logical(app);
     SDL_SetRenderDrawBlendMode(app.ren, SDL_BLENDMODE_BLEND);
 
@@ -2054,7 +2091,7 @@ int main(int argc, char** argv) {
 
             draw_game(app);
             SDL_RenderPresent(app.ren);
-            pace(app);
+            if (!app.vsync) pace(app);
         } else {
             switch (app.screen) {
                 case SCR_LAUNCHER: draw_launcher(app); break;
@@ -2064,7 +2101,7 @@ int main(int argc, char** argv) {
                 default:           draw_launcher(app); break;
             }
             SDL_RenderPresent(app.ren);
-            SDL_Delay(16);
+            if (!app.vsync) SDL_Delay(16);
         }
 
         app.fpsCounter++;
