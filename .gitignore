@@ -44,3 +44,16 @@ Thumbs.db
 /bin/selftest2.png
 
 /core2/p.zip
+
+# release signing key
+android/keystore/
+android/project/keystore.properties
+
+
+# scratch
+bin/apkcheck/
+bin/live_*.md
+bin/live_*.svg
+bin/v*.apk
+android_core/v7a.zip
+

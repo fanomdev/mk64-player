@@ -11,6 +11,11 @@ $env:ANDROID_SDK_ROOT = $sdk
 # Keep the bundled core and ROM in sync with the top-level copies.
 Copy-Item -Force "$root\android_core\gles3\mupen64plus_next_gles3_libretro_android.so" `
     "$project\app\src\main\jniLibs\arm64-v8a\libmupen64plus_next_libretro.so"
+if (Test-Path "$root\android_core\armeabi-v7a\mupen64plus_next_gles3_libretro_android.so") {
+    New-Item -ItemType Directory -Force "$project\app\src\main\jniLibs\armeabi-v7a" | Out-Null
+    Copy-Item -Force "$root\android_core\armeabi-v7a\mupen64plus_next_gles3_libretro_android.so" `
+        "$project\app\src\main\jniLibs\armeabi-v7a\libmupen64plus_next_libretro.so"
+}
 if (Test-Path "$root\android_core\x86_64\mupen64plus_next_gles3_libretro_android.so") {
     Copy-Item -Force "$root\android_core\x86_64\mupen64plus_next_gles3_libretro_android.so" `
         "$project\app\src\main\jniLibs\x86_64\libmupen64plus_next_libretro.so"
@@ -24,13 +29,13 @@ if (Test-Path "$root\assets\icon.bmp") {
 
 Push-Location $project
 try {
-    & .\gradlew.bat --no-daemon --console=plain assembleDebug
+    & .\gradlew.bat --no-daemon --console=plain assembleRelease
     if ($LASTEXITCODE -ne 0) { throw "gradle failed with exit code $LASTEXITCODE" }
 } finally {
     Pop-Location
 }
 
-$apk = Get-ChildItem "$project\app\build\outputs\apk\debug" -Filter '*.apk' |
+$apk = Get-ChildItem "$project\app\build\outputs\apk\release" -Filter '*.apk' |
        Sort-Object LastWriteTime | Select-Object -Last 1
 New-Item -ItemType Directory -Force "$root\bin" | Out-Null
 Copy-Item -Force $apk.FullName "$root\bin\mk64_player.apk"
