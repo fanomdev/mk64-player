@@ -23,6 +23,9 @@
 #ifdef _WIN32
 #include <windows.h>
 #endif
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -393,16 +396,38 @@ static bool read_file(const std::string& path, std::vector<uint8_t>& out) {
     return !out.empty();
 }
 
+#ifdef __ANDROID__
+// The bundled ROM lives inside the APK, which the core cannot open by path, so
+// write it out once and hand the core a real file.
+static bool stage_rom(App& a) {
+    fs::path dst = fs::path(a.saveDir) / "mk64.z64";
+    std::error_code ec;
+    if (!fs::exists(dst, ec) || fs::file_size(dst, ec) != a.romData.size()) {
+        std::ofstream f(dst, std::ios::binary);
+        if (!f) return false;
+        f.write((const char*)a.romData.data(), (std::streamsize)a.romData.size());
+        if (!f) return false;
+    }
+    a.romPath = dst.string();
+    return true;
+}
+#endif
+
 // ------------------------------------------------------------------ libretro callbacks
 
 static void log_cb(enum retro_log_level level, const char* fmt, ...) {
     static const char* tag[] = {"debug", "info", "warn", "error"};
     int i = (int)level;
     if (i < 0 || i > 3) i = 1;
-    fprintf(stderr, "[core:%s] ", tag[i]);
+    char buf[1024];
     va_list ap; va_start(ap, fmt);
-    vfprintf(stderr, fmt, ap);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
+#ifdef __ANDROID__
+    __android_log_print(ANDROID_LOG_INFO, "mk64core", "%s: %s", tag[i], buf);
+#else
+    fprintf(stderr, "[core:%s] %s", tag[i], buf);
+#endif
 }
 
 static void cb_video(const void* data, unsigned w, unsigned h, size_t pitch) {
@@ -642,6 +667,12 @@ static bool load_core(App& a) {
     a.api.retro_set_input_state(cb_input_state);
     a.api.retro_init();
     a.coreLoaded = true;
+#ifdef __ANDROID__
+    // One-shot dump so `adb logcat -s mk64core` shows the core's defaults.
+    for (const auto& kv : a.coreOptions)
+        __android_log_print(ANDROID_LOG_INFO, "mk64core", "opt %s=%s",
+                            kv.first.c_str(), kv.second.c_str());
+#endif
     return true;
 }
 
@@ -723,6 +754,12 @@ static bool start_game(App& a) {
         toast(a, "ROM not found: %s", a.romPath.c_str());
         return false;
     }
+#ifdef __ANDROID__
+    if (!stage_rom(a)) {
+        toast(a, "Could not unpack the ROM");
+        return false;
+    }
+#endif
     retro_game_info gi{};
     gi.path = a.romPath.c_str();
     gi.data = a.romData.data();
@@ -1864,11 +1901,19 @@ int main(int argc, char** argv) {
         SDL_Log("SDL_CreateWindow failed: %s", SDL_GetError());
         return 1;
     }
+#ifdef __ANDROID__
+    // Phones must use a hardware driver: SDL's default pick can land on the
+    // software renderer, which blits the whole screen on the CPU every frame.
+    app.ren = SDL_CreateRenderer(app.win, "opengles2");
+    if (!app.ren) app.ren = SDL_CreateRenderer(app.win, nullptr);
+#else
     app.ren = SDL_CreateRenderer(app.win, nullptr);
+#endif
     if (!app.ren) {
         SDL_Log("SDL_CreateRenderer failed: %s", SDL_GetError());
         return 1;
     }
+    SDL_Log("renderer=%s", SDL_GetRendererName(app.ren));
     SDL_SetRenderVSync(app.ren, 0);
     update_logical(app);
     SDL_SetRenderDrawBlendMode(app.ren, SDL_BLENDMODE_BLEND);
@@ -2028,6 +2073,9 @@ int main(int argc, char** argv) {
             app.fpsShown = app.fpsCounter;
             app.fpsCounter = 0;
             app.fpsLast = now;
+#ifdef __ANDROID__
+            __android_log_print(ANDROID_LOG_INFO, "mk64fps", "%d", app.fpsShown);
+#endif
         }
 
         if (!app.recordDir.empty()) {

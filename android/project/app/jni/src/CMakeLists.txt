@@ -12,4 +12,4 @@ add_library(main SHARED
     ${PLAYER_SRC}/main.cpp
 )
 target_include_directories(main PRIVATE ${PLAYER_SRC})
-target_link_libraries(main PRIVATE SDL3::SDL3)
+target_link_libraries(main PRIVATE SDL3::SDL3 log)
