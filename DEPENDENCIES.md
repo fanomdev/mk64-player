@@ -3,28 +3,24 @@
 Everything here is third-party and keeps its own licence. No game code from
 Mario Kart 64 is included; the ROM is loaded at runtime.
 
-## Emulator core (Mupen64Plus-Next, Libretro)
+## N64 emulation core
 
-The N64 emulator that actually runs the game.
+The prebuilt core that actually runs the game. They are loaded at runtime and
+are not part of this project's own source.
 
-- Project: https://github.com/libretro/mupen64plus-libretro-nx
-- Licence: GPL-2.0-or-later (Mupen64Plus is GPL-2.0; the Libretro fork keeps GPL)
-- Shipped binaries (nightly buildbot, downloaded 2026-12-03):
+- Licence: GPL-2.0-or-later. Upstream sources are published under that licence;
+  the shipped binaries are unmodified upstream builds.
+- Shipped binaries (upstream nightly buildbot, downloaded 2026-12-03):
   - Windows x86_64: `core/mupen64plus_next_libretro.dll`
-    `https://buildbot.libretro.com/nightly/windows/x86_64/mupen64plus_next_libretro.dll.zip`
   - Android arm64-v8a: `android_core/gles3/mupen64plus_next_gles3_libretro_android.so`
   - Android x86_64: `android_core/x86_64/mupen64plus_next_gles3_libretro_android.so`
-    `https://buildbot.libretro.com/nightly/android/latest/<abi>/mupen64plus_next_gles3_libretro_android.so.zip`
-- Options used: RDP plugin `angrylion` (software), Angrylion multithreading
-  `all threads`. These are set before `retro_set_environment`, because the core
-  installs its defaults during that call.
+- Options used: software RDP rasterizer, multithreading `all threads`. These are
+  set before `retro_set_environment`, because the core installs its defaults
+  during that call.
 
 Because the Android core is built with GLES support, it still requests a GL
-context, but Angrylion produces plain software frames, which is what the
+context, but the software rasterizer produces plain frames, which is what the
 frontend consumes.
-
-A fallback core, `parallel_n64_libretro.dll` (Parallel N64), was downloaded to
-`core2/` for comparison; it is not used by the player.
 
 ## SDL3
 
@@ -37,12 +33,12 @@ Window, renderer, audio, gamepad, touch, file dialogs.
   `..\native\sdk\sdl3-mingw\SDL3-3.4.22\x86_64-w64-mingw32`
 - Android: source at `android/SDL3-3.4.22`, compiled by Gradle/CMake
 
-## Libretro API
+## Emulator core API
 
-- `src/libretro.h` from https://github.com/libretro/libretro-common (MIT-style,
-  see the header)
-- Frontend integration follows the core's own `core_libretro_ref.c` and
-  `pad_libretro.c` for option keys and the RetroPad-to-N64 mapping.
+- `src/libretro.h` is the standard core interface header (MIT-style, see the
+  header).
+- Frontend integration follows the core's own reference files for option keys
+  and the pad-to-N64 mapping.
 
 ## stb_easy_font.h
 

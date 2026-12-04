@@ -16,7 +16,7 @@ It runs the real game - real tracks, characters, items, physics, menus and audio
   <img src="docs/diagrams/architecture.svg" alt="Architecture diagram" width="860">
 </p>
 
-One native frontend speaks the libretro API to a prebuilt `mupen64plus-next` core. The core runs the real MIPS game code (physics, AI, items and tracks stay in the original assembly) and renders through the pixel-accurate Angrylion software renderer, so the picture matches real N64 output without needing a GPU. The same binary drives both the Windows exe and the Android APK.
+One native frontend talks to a prebuilt N64 emulation core. The core runs the real MIPS game code (physics, AI, items and tracks stay in the original assembly) and renders through a pixel-accurate software rasterizer, so the picture matches real N64 output without needing a GPU. The same binary drives both the Windows exe and the Android APK.
 
 Input follows one path on every device - touch, keyboard and gamepad all feed a single per-frame input struct:
 

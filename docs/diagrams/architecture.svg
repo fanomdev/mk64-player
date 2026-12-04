@@ -12,7 +12,7 @@
   <text x="150" y="72" fill="#ffc83c" font-size="13" font-weight="700" text-anchor="middle" letter-spacing="1">FRONTEND (native)</text>
   <rect x="30" y="86" width="240" height="64" rx="10" fill="#1d2231" stroke="#3a4158"/>
   <text x="150" y="112" fill="#faf8f2" font-size="14" font-weight="600" text-anchor="middle">SDL3 window / renderer</text>
-  <text x="150" y="133" fill="#8b93a7" font-size="12" text-anchor="middle">angrylion software video</text>
+  <text x="150" y="133" fill="#8b93a7" font-size="12" text-anchor="middle">software video output</text>
 
   <rect x="30" y="166" width="240" height="64" rx="10" fill="#1d2231" stroke="#3a4158"/>
   <text x="150" y="192" fill="#faf8f2" font-size="14" font-weight="600" text-anchor="middle">UI + input</text>
@@ -26,9 +26,9 @@
   <text x="150" y="352" fill="#faf8f2" font-size="14" font-weight="600" text-anchor="middle">Settings + CLI tests</text>
   <text x="150" y="373" fill="#8b93a7" font-size="12" text-anchor="middle">self-test / ui-test / record</text>
 
-  <!-- Libretro boundary -->
+  <!-- core API boundary -->
   <rect x="310" y="70" width="220" height="340" rx="12" fill="none" stroke="#ffc83c" stroke-dasharray="6 5"/>
-  <text x="420" y="96" fill="#ffc83c" font-size="13" font-weight="700" text-anchor="middle" letter-spacing="1">LIBRETRO API</text>
+  <text x="420" y="96" fill="#ffc83c" font-size="13" font-weight="700" text-anchor="middle" letter-spacing="1">CORE API</text>
 
   <rect x="330" y="118" width="180" height="76" rx="10" fill="#242b40" stroke="#4a5372"/>
   <text x="420" y="148" fill="#faf8f2" font-size="14" font-weight="600" text-anchor="middle">retro_run()</text>
@@ -45,7 +45,7 @@
   <!-- Core column -->
   <text x="680" y="72" fill="#e2574a" font-size="13" font-weight="700" text-anchor="middle" letter-spacing="1">CORE (prebuilt .so / .dll)</text>
   <rect x="580" y="86" width="250" height="64" rx="10" fill="#2a1e22" stroke="#6e3a38"/>
-  <text x="705" y="112" fill="#faf8f2" font-size="14" font-weight="600" text-anchor="middle">mupen64plus-next</text>
+  <text x="705" y="112" fill="#faf8f2" font-size="14" font-weight="600" text-anchor="middle">N64 emulation core</text>
   <text x="705" y="133" fill="#8b93a7" font-size="12" text-anchor="middle">R4300 dynarec + HLE RSP</text>
 
   <rect x="580" y="166" width="250" height="64" rx="10" fill="#2a1e22" stroke="#6e3a38"/>
@@ -53,7 +53,7 @@
   <text x="705" y="213" fill="#8b93a7" font-size="12" text-anchor="middle">physics, AI, items, tracks</text>
 
   <rect x="580" y="246" width="250" height="64" rx="10" fill="#2a1e22" stroke="#6e3a38"/>
-  <text x="705" y="272" fill="#faf8f2" font-size="14" font-weight="600" text-anchor="middle">Angrylion renderer</text>
+  <text x="705" y="272" fill="#faf8f2" font-size="14" font-weight="600" text-anchor="middle">Software rasterizer</text>
   <text x="705" y="293" fill="#8b93a7" font-size="12" text-anchor="middle">pixel-accurate N64 RDP</text>
 
   <rect x="580" y="326" width="250" height="64" rx="10" fill="#2a1e22" stroke="#6e3a38"/>
@@ -67,5 +67,5 @@
   <line x1="576" y1="192" x2="514" y2="244" stroke="#8b93a7" stroke-width="2" marker-end="url(#arrow)"/>
   <line x1="270" y1="278" x2="326" y2="344" stroke="#8b93a7" stroke-width="2" marker-end="url(#arrow)"/>
 
-  <text x="430" y="440" fill="#8b93a7" font-size="12" text-anchor="middle">One frontend, one core: the same libretro binary drives the Windows exe and the Android APK.</text>
+  <text x="430" y="440" fill="#8b93a7" font-size="12" text-anchor="middle">One frontend, one core: the same core binary drives the Windows exe and the Android APK.</text>
 </svg>

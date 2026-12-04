@@ -1,6 +1,6 @@
 # MK64 Player - Testing Report
 
-## Windows (SDL3 / MinGW / Mupen64Plus-Next + Angrylion) - PASS
+## Windows (SDL3 / MinGW / native core + software rasterizer) - PASS
 
 | Test | Result |
 | --- | --- |
@@ -40,6 +40,6 @@ Verified on the emulator:
 
 - Android verified on an x86_64 emulator only; no physical device attached/tested.
 - Two physical gamepads not yet validated (second-pad code present).
-- Emulator FPS is low (software GLES + Angrylion); real phones may differ.
+- Emulator FPS is low (software GLES + software rasterizer); real phones may differ.
 - No netplay, cheats, texture packs, widescreen (core defaults).
 - ROM must be legally obtained by the user.
