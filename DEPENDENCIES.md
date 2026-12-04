@@ -10,13 +10,12 @@ are not part of this project's own source.
 
 - Licence: GPL-2.0-or-later. Upstream sources are published under that licence;
   the shipped binaries are unmodified upstream builds.
-- Shipped binaries (upstream nightly buildbot, downloaded 2026-12-03):
-  - Windows x86_64: `core/mupen64plus_next_libretro.dll`
-  - Android arm64-v8a: `android_core/gles3/mupen64plus_next_gles3_libretro_android.so`
-  - Android x86_64: `android_core/x86_64/mupen64plus_next_gles3_libretro_android.so`
+- Shipped binaries: unmodified upstream builds downloaded from the core's public
+  nightly buildbot on 2026-12-03 - one Windows x86_64 DLL and two Android `.so`
+  files (arm64-v8a, x86_64).
 - Options used: software RDP rasterizer, multithreading `all threads`. These are
-  set before `retro_set_environment`, because the core installs its defaults
-  during that call.
+  set before the core is initialised, because it installs its defaults during
+  that call.
 
 Because the Android core is built with GLES support, it still requests a GL
 context, but the software rasterizer produces plain frames, which is what the
@@ -33,10 +32,10 @@ Window, renderer, audio, gamepad, touch, file dialogs.
   `..\native\sdk\sdl3-mingw\SDL3-3.4.22\x86_64-w64-mingw32`
 - Android: source at `android/SDL3-3.4.22`, compiled by Gradle/CMake
 
-## Emulator core API
+## Core API header
 
-- `src/libretro.h` is the standard core interface header (MIT-style, see the
-  header).
+- `src/` contains the standard core interface header (MIT-style, see the header
+  for its notice).
 - Frontend integration follows the core's own reference files for option keys
   and the pad-to-N64 mapping.
 
