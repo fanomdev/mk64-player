@@ -17,4 +17,14 @@ Two mobile-only stutter causes are fixed:
 Menus and the loading screen now use the same precise pacer instead of a
 coarse 16 ms sleep.
 
+    mk64_player.apk   34,356,006 bytes
+    SHA-256: D496BD7CA20D6FA20A489CF17884CDD71F0F0C3B06D01EDF6948E8DBEC74F802
+
+## Downloads
+
+- **Windows:** `mk64_player.exe` + `SDL3.dll` in the same folder, plus your own
+  `mk64.us.z64` in `rom\`.
+- **Android:** `mk64_player.apk` (arm64-v8a, armeabi-v7a, x86_64). The ROM is
+  bundled inside the APK.
+
 Developed by fanom.
