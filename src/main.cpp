@@ -143,7 +143,7 @@ struct App {
     std::vector<uint8_t> romData;
 
     double coreFps = 60.0, sampleRate = 44100.0, aspect = 4.0 / 3.0;
-    uint64_t nextTick = 0;
+    uint64_t nextTick = 0, uiTick = 0;
     int videoFrames = 0;
     size_t audioFrames = 0;
     int audioPeak = 0;
@@ -1629,18 +1629,21 @@ static void poll_events(App& a) {
 
 // ------------------------------------------------------------------ frame pacing
 
-static void pace(App& a) {
+static void pace_to(uint64_t& tick, double fps) {
     double freq = (double)SDL_GetPerformanceFrequency();
-    double fps = a.set.frameLimit == 30 ? 30.0 : a.coreFps;
     if (fps < 1) fps = 60.0;
-    a.nextTick += (uint64_t)(freq / fps);
+    tick += (uint64_t)(freq / fps);
     uint64_t now = SDL_GetPerformanceCounter();
-    if (a.nextTick > now) {
-        double ns = (double)(a.nextTick - now) * 1e9 / freq;
+    if (tick > now) {
+        double ns = (double)(tick - now) * 1e9 / freq;
         if (ns > 0) SDL_DelayNS((uint64_t)ns);
-    } else if (now - a.nextTick > (uint64_t)(freq / fps) * 4) {
-        a.nextTick = now;
+    } else if (now - tick > (uint64_t)(freq / fps) * 4) {
+        tick = now;
     }
+}
+
+static void pace(App& a) {
+    pace_to(a.nextTick, a.set.frameLimit == 30 ? 30.0 : a.coreFps);
 }
 
 // ------------------------------------------------------------------ self test
@@ -1939,16 +1942,11 @@ int main(int argc, char** argv) {
     }
     SDL_Log("renderer=%s", SDL_GetRendererName(app.ren));
 #ifdef __ANDROID__
-    // On a ~60 Hz panel let the compositor pace us: a free-running 60 fps
-    // sleep loop beats against the refresh and shows up as stutter. On
-    // 90/120 Hz panels vsync would just double the emulator's work, so keep
-    // the software pacer there.
-    {
-        const SDL_DisplayMode* dm = SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay());
-        float hz = dm ? dm->refresh_rate : 0;
-        if (hz > 55 && hz < 75) app.vsync = SDL_SetRenderVSync(app.ren, 1);
-    }
-    if (!app.vsync) SDL_SetRenderVSync(app.ren, 0);
+    // Vsync only aligns the present; the software pacer still decides how
+    // often the emulator runs. Otherwise a 120 Hz panel would make the core
+    // run 120 times a second, thrash the CPU and judder.
+    app.vsync = SDL_SetRenderVSync(app.ren, 1);
+    SDL_Log("vsync=%d", (int)app.vsync);
 #else
     SDL_SetRenderVSync(app.ren, 0);
 #endif
@@ -2079,7 +2077,7 @@ int main(int argc, char** argv) {
 
             draw_game(app);
             SDL_RenderPresent(app.ren);
-            if (!app.vsync) pace(app);
+            pace(app);
         } else {
             switch (app.screen) {
                 case SCR_LAUNCHER: draw_launcher(app); break;
@@ -2089,7 +2087,7 @@ int main(int argc, char** argv) {
                 default:           draw_launcher(app); break;
             }
             SDL_RenderPresent(app.ren);
-            if (!app.vsync) SDL_Delay(16);
+            pace_to(app.uiTick, 60.0);
         }
 
         app.fpsCounter++;
