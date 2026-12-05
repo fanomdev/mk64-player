@@ -1985,18 +1985,6 @@ int main(int argc, char** argv) {
         app.recordLimit = recordFrames;
         app.recordEvery = recordEvery;
     }
-#ifdef __ANDROID__
-    if (app.recordDir.empty()) {
-        const char* base = SDL_GetAndroidExternalStoragePath();
-        if (base) {
-            std::string shots = std::string(base) + "/shots";
-            std::error_code ec; fs::create_directories(shots, ec);
-            app.recordDir = shots;
-            app.recordLimit = 0; app.recordEvery = 90;
-            SDL_Log("[record] android shots -> %s", shots.c_str());
-        }
-    }
-#endif
 
     if (autostart) {
         if (!start_game(app)) SDL_Log("[start] %s", app.toast.c_str());
