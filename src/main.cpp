@@ -1,6 +1,6 @@
 // MK64 Player - a small SDL3 libretro frontend for Mupen64Plus-Next.
 // Boots the real Mario Kart 64 ROM with Angrylion (software RDP), so it works
-// on plain SDL3 renderers on Windows and Android.
+// on plain SDL3 renderers on Windows, Linux and Android.
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <SDL3/SDL_system.h>
@@ -145,6 +145,7 @@ struct App {
     double coreFps = 60.0, sampleRate = 44100.0, aspect = 4.0 / 3.0;
     uint64_t nextTick = 0, uiTick = 0;
     int videoFrames = 0;
+    int videoLast = 0;
     size_t audioFrames = 0;
     int audioPeak = 0;
     double audioRatio = 1.0;
@@ -367,10 +368,23 @@ static void update_logical(App& a) {
 
 // ------------------------------------------------------------------ paths
 
+// Windows loads a DLL, Linux a shared object, Android a JNI library name.
+static const char* core_file_name() {
+#if defined(_WIN32)
+    return "mupen64plus_next_libretro.dll";
+#elif defined(__APPLE__)
+    return "libmupen64plus_next_libretro.dylib";
+#else
+    return "mupen64plus_next_libretro.so";
+#endif
+}
+
 static void init_paths(App& a) {
+    // SDL_GetBasePath hands back a pointer SDL keeps and frees at SDL_Quit, so
+    // copy it and leave it alone. SDL_GetPrefPath allocates a fresh string, that
+    // one is ours to free.
     const char* bp = SDL_GetBasePath();
     a.baseDir = bp ? bp : "";
-    if (bp) SDL_free((void*)bp);
 
     char* pp = SDL_GetPrefPath("mk64port", "player");
     a.saveDir = pp ? pp : (fs::path(a.baseDir) / "save").string();
@@ -383,7 +397,7 @@ static void init_paths(App& a) {
     a.corePath = "libmupen64plus_next_libretro.so";
     a.romPath = "rom/mk64.z64";   // relative to the APK assets/ folder
 #else
-    a.corePath = (fs::path(a.baseDir) / "core" / "mupen64plus_next_libretro.dll").string();
+    a.corePath = (fs::path(a.baseDir) / "core" / core_file_name()).string();
     a.romPath = (fs::path(a.baseDir) / "rom" / "mk64.z64").string();
 #endif
 }
@@ -657,8 +671,9 @@ static bool load_core(App& a) {
     LOAD(retro_set_input_state, "retro_set_input_state");
 #undef LOAD
 
-    a.coreOptions["mupen64plus-rdp-plugin"] = "angrylion";
-    a.coreOptions["mupen64plus-angrylion-multithread"] = "all threads";
+    // Defaults; a CLI --core-option set before load_core wins over these.
+    set_default(a, "mupen64plus-rdp-plugin", "angrylion");
+    set_default(a, "mupen64plus-angrylion-multithread", "all threads");
 
     a.api.retro_set_environment(cb_environment);
     a.api.retro_set_video_refresh(cb_video);
@@ -667,6 +682,10 @@ static bool load_core(App& a) {
     a.api.retro_set_input_poll(cb_input_poll);
     a.api.retro_set_input_state(cb_input_state);
     a.api.retro_init();
+
+    // Options are read during libretro init, so re-apply after retro_init.
+    for (const auto& kv : a.coreOptions)
+        SDL_Log("[core-option] %s=%s", kv.first.c_str(), kv.second.c_str());
     a.coreLoaded = true;
 #ifdef __ANDROID__
     // One-shot dump so `adb logcat -s mk64core` shows the core's defaults.
@@ -1854,11 +1873,17 @@ int main(int argc, char** argv) {
     int recordFrames = 0, recordEvery = 30;
     const char* shot = nullptr;
     std::string cliRom, cliCore;
+    std::vector<std::pair<std::string, std::string>> cliOptions;
 
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--self-test")) {
             testFrames = 600;
             if (i + 1 < argc && argv[i + 1][0] != '-') testFrames = atoi(argv[++i]);
+        } else if (!strcmp(argv[i], "--core-option") && i + 1 < argc) {
+            std::string kv = argv[++i];
+            auto eq = kv.find('=');
+            if (eq != std::string::npos)
+                cliOptions.emplace_back(kv.substr(0, eq), kv.substr(eq + 1));
         } else if (!strcmp(argv[i], "--screenshot") && i + 1 < argc) {
             shot = argv[++i];
         } else if (!strcmp(argv[i], "--state-test")) {
@@ -1891,19 +1916,23 @@ int main(int argc, char** argv) {
                    "  --state-test           save, advance, load a savestate\n"
                    "  --ui-test <dir>        render every UI screen to BMP\n"
                    "  --settings-test        save/reload settings round-trip\n"
+                   "  --autostart            skip the launcher and boot straight into the game\n"
                    "  --record <dir>         run normally, save screenshots for real-input tests\n"
                    "  --record-frames <n>    stop after n frames in --record mode\n"
                    "  --record-every <n>     screenshot interval in --record mode\n"
                    "  --auto <dir>           scripted menu/race run with screenshots\n"
                    "  --frames <n>           frame count for --auto\n"
                    "  --rom <file>           override ROM path\n"
-                   "  --core <file>          override core path\n");
+                   "  --core <file>          override core path\n"
+                   "  --core-option k=v      override a core option (repeatable)\n");
             return 0;
         }
     }
 
     App app;
     g_app = &app;
+    // CLI overrides win over the defaults applied inside load_core.
+    for (auto& kv : cliOptions) app.coreOptions[kv.first] = kv.second;
 
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) {
         SDL_Log("SDL_Init failed: %s", SDL_GetError());
@@ -2099,6 +2128,13 @@ int main(int argc, char** argv) {
 #ifdef __ANDROID__
             __android_log_print(ANDROID_LOG_INFO, "mk64fps", "%d", app.fpsShown);
 #endif
+            if (!app.recordDir.empty()) {
+                // render-loop fps is pacer-capped, so also report how many frames
+                // the core actually produced - that is the real one.
+                int vps = app.videoFrames - app.videoLast;
+                app.videoLast = app.videoFrames;
+                SDL_Log("[fps] loop=%d video=%d", app.fpsShown, vps);
+            }
         }
 
         if (!app.recordDir.empty()) {
